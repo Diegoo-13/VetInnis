@@ -59,8 +59,10 @@ extension PetCategoryLabel on PetCategory {
   }
 }
 
+/// Especies que elige directamente el usuario (sin términos científicos).
+/// "Reptil" cubre iguanas, geckos, camaleones, pogonas y serpientes.
 const List<String> kSpecies = [
-  'Perro', 'Gato', 'Conejo', 'Ave', 'Reptil', 'Vaca', 'Burro', 'Cerdo', 'Caballo', 'Otro',
+  'Perro', 'Gato', 'Conejo', 'Tortuga', 'Hámster', 'Cuyo (Cobaya)', 'Ave', 'Reptil', 'Erizo / Hurón', 'Otro',
 ];
 
 /// Opción de raza para quien no la conoce (siempre aparece primero).
@@ -69,7 +71,8 @@ const String kBreedUnknown = 'Mestizo / No sé';
 /// Opción para escribir una raza que no está en la lista.
 const String kBreedOther = 'Otra (escribir)';
 
-/// Razas comunes por especie para el selector del registro de mascotas.
+/// Razas / variedades comunes por especie para el selector del registro de
+/// mascotas (además de "Mestizo / No sé" y "Otra (escribir)").
 const Map<String, List<String>> kBreedsBySpecies = <String, List<String>>{
   'Perro': [
     'Chihuahua', 'Labrador Retriever', 'Golden Retriever', 'Pastor Alemán', 'Schnauzer', 'Poodle (French)',
@@ -80,13 +83,19 @@ const Map<String, List<String>> kBreedsBySpecies = <String, List<String>>{
     'Doméstico de pelo corto', 'Doméstico de pelo largo', 'Siamés', 'Persa', 'Angora', 'Maine Coon',
     'Bengalí', 'Británico de pelo corto', 'Esfinge',
   ],
-  'Conejo': ['Belier (orejas caídas)', 'Cabeza de león', 'Rex', 'Holandés', 'Enano'],
-  'Ave': ['Perico australiano', 'Ninfa / Cocotilla', 'Agapornis', 'Canario', 'Loro', 'Guacamaya', 'Gallina'],
-  'Reptil': ['Tortuga', 'Iguana', 'Gecko', 'Dragón barbudo', 'Serpiente'],
-  'Vaca': ['Holstein', 'Angus', 'Charolais', 'Suizo', 'Cebú', 'Criollo'],
-  'Burro': ['Criollo', 'Mula'],
-  'Cerdo': ['Mini pig', 'Yorkshire', 'Landrace', 'Criollo'],
-  'Caballo': ['Cuarto de Milla', 'Pura Sangre', 'Árabe', 'Frisón', 'Pony', 'Criollo'],
+  'Conejo': ['Belier (orejas caídas)', 'Cabeza de león', 'Rex', 'Holandés', 'Enano', 'Mini lop', 'Californiano'],
+  'Tortuga': [
+    'Orejas rojas (de agua)', 'De caja', 'Rusa', 'Sulcata', 'De agua (otra)', 'De tierra (otra)',
+  ],
+  'Hámster': ['Sirio (dorado)', 'Ruso (enano)', 'Roborovski', 'Chino', 'Campbell'],
+  'Cuyo (Cobaya)': ['Americano (pelo corto)', 'Abisinio', 'Peruano (pelo largo)', 'Teddy', 'Crestado', 'Skinny (sin pelo)'],
+  'Ave': [
+    'Perico australiano', 'Ninfa / Cocotilla', 'Agapornis', 'Canario', 'Loro', 'Guacamaya', 'Cacatúa', 'Gallina',
+  ],
+  'Reptil': [
+    'Iguana', 'Gecko leopardo', 'Camaleón', 'Dragón barbudo (pogona)', 'Serpiente', 'Lagartija',
+  ],
+  'Erizo / Hurón': ['Erizo africano (pigmeo)', 'Erizo albino', 'Hurón', 'Hurón albino'],
   'Otro': [],
 };
 
@@ -98,13 +107,16 @@ List<String> breedOptionsFor(String species) => <String>[
       kBreedOther,
     ];
 
-/// La categoría se autocompleta según la especie (apuntes del cliente).
+/// La categoría se autocompleta según la especie:
+///  - Perro y Gato -> Especies pequeñas.
+///  - Conejo, Tortuga, Hámster, Cuyo, Ave, Reptil, Erizo / Hurón y Otro -> Exóticos.
+/// (Los valores antiguos "Vaca", "Burro", "Cerdo" y "Caballo" se siguen
+/// reconociendo como Grandes especies por si ya existían en la base.)
 PetCategory categoryForSpecies(String species) {
   switch (species) {
     case 'Perro':
     case 'Gato':
     case 'Gata':
-    case 'Conejo':
       return PetCategory.pequenas;
     case 'Vaca':
     case 'Burro':
@@ -224,7 +236,6 @@ class AppUser {
     required this.name,
     required this.email,
     this.phone = '',
-    this.password,
     this.photoBytes,
     this.mustChangePassword = false,
     this.active = true,
@@ -241,13 +252,8 @@ class AppUser {
   /// Solo la ve Recepción/Admin. El chofer y el cliente NUNCA reciben el del otro.
   String phone;
 
-  /// Solo del prototipo (texto plano en memoria). Con Supabase Auth esto
-  /// desaparece: la contraseña nunca se guarda en tablas de la app.
-  /// null = cuenta sin acceso a la app (por ejemplo, un cliente de mostrador).
-  String? password;
-
-  /// Foto de perfil elegida con image_picker (bytes en memoria). Con Supabase se
-  /// sube a Storage y en la tabla solo se guarda la URL (perfiles.foto_url).
+  /// Foto de perfil (bytes en memoria). Se sube a Supabase Storage (bucket
+  /// `perfiles`) y en la tabla solo se guarda la ruta (perfiles.foto_url).
   Uint8List? photoBytes;
 
   /// true cuando el Administrador creó la cuenta con contraseña provisional:
@@ -256,8 +262,6 @@ class AppUser {
 
   /// false = cuenta desactivada por la administración (no puede iniciar sesión).
   bool active;
-
-  bool get canLogin => password != null && active;
 
   String get firstName => name.trim().split(' ').first;
   String get initials {
@@ -275,7 +279,6 @@ class Client extends AppUser {
     required String email,
     required String phone,
     Uint8List? photoBytes,
-    String? password,
     this.remindDayBefore = true,
     this.remindMorning = true,
   }) : super(
@@ -285,7 +288,6 @@ class Client extends AppUser {
           email: email,
           phone: phone,
           photoBytes: photoBytes,
-          password: password,
         );
 
   bool remindDayBefore;
@@ -445,7 +447,6 @@ class Driver extends AppUser {
     this.vehicle = '',
     this.plates = '',
     String phone = '',
-    String? password,
     bool mustChangePassword = false,
   }) : super(
           id: id,
@@ -453,7 +454,6 @@ class Driver extends AppUser {
           name: name,
           email: email,
           phone: phone,
-          password: password,
           mustChangePassword: mustChangePassword,
         );
 
@@ -551,6 +551,28 @@ int monthsBetween(DateTime from, DateTime to) {
 }
 
 // ======================= CATÁLOGO DE LA CLÍNICA =======================
+
+/// Iconos de los servicios. La base de datos guarda la CLAVE (servicios.icono).
+const Map<String, IconData> kServiceIcons = <String, IconData>{
+  'medical_services': Icons.medical_services_outlined,
+  'person': Icons.person_outline,
+  'content_cut': Icons.content_cut,
+  'medication': Icons.medication_outlined,
+  'shield': Icons.shield_outlined,
+  'photo_camera': Icons.photo_camera_outlined,
+  'healing': Icons.healing,
+  'bed': Icons.bed_outlined,
+  'cleaning_services': Icons.cleaning_services_outlined,
+  'auto_awesome': Icons.auto_awesome_outlined,
+};
+
+/// Clave de icono (para guardar en la base) de un [IconData].
+String serviceIconKey(IconData icon) {
+  for (final MapEntry<String, IconData> e in kServiceIcons.entries) {
+    if (e.value.codePoint == icon.codePoint) return e.key;
+  }
+  return 'auto_awesome';
+}
 
 class Service {
   Service({
@@ -1059,8 +1081,9 @@ class HomeRequest {
   bool get hasCompanion => companionName.trim().isNotEmpty;
   String get companionLabel => hasCompanion ? companionName.trim() : 'No requiere';
 
-  /// Google Maps con el punto exacto (coordenadas) o la dirección escrita.
-  String get googleMapsUrl => MapLinks.googleNavigate(addr, lat, lng);
+  /// Google Maps SIEMPRE con origen en la clínica (21.159356, -100.928450) y
+  /// destino en el domicilio del cliente (punto exacto o dirección escrita).
+  String get googleMapsUrl => MapLinks.googleFromClinic(addr, lat, lng);
 
   /// Ruta desde la clínica hasta el domicilio.
   String get routeFromClinicUrl => MapLinks.googleFromClinic(addr, lat, lng);

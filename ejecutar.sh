@@ -1,4 +1,4 @@
 #!/bin/sh
-flutter create . --project-name vetcare_innis --platforms=web,macos,android
+# Antes: pon tu URL y llave anon en lib/data/supabase_config.dart (o usa --dart-define).
 flutter pub get
 flutter run -d chrome

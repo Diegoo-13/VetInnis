@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../logic/app_scope.dart';
-import '../services/google_auth_service.dart';
 import '../theme.dart';
 import '../utils/validators.dart';
 import '../widgets/common.dart';
@@ -51,14 +50,11 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_busy) return;
     final state = AppScope.of(context, listen: false);
     setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 600)); // simula el servidor
+    final String? err = await state.login(_email.text, _pass.text);
     if (!mounted) return;
-    final String? err = state.login(_email.text, _pass.text);
-    // Si entró bien, _Root cambia de pantalla según el rol; no hay nada más que hacer.
-    if (err != null) {
-      setState(() => _busy = false);
-      toast(context, err);
-    }
+    // Si entró bien, _Root cambia de pantalla según el rol (la cuenta ya trae su rol).
+    setState(() => _busy = false);
+    if (err != null) toast(context, err);
   }
 
   // Validaciones del registro (la misma regla vuelve a revisarse en AppState).
@@ -76,33 +72,27 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 600));
+    final String? err = await state.register(_regName.text, _regEmail.text, _regPhone.text, _regPass.text, _regPass2.text);
     if (!mounted) return;
-    final String? err = state.register(_regName.text, _regEmail.text, _regPhone.text, _regPass.text, _regPass2.text);
+    setState(() => _busy = false);
     if (err != null) {
-      setState(() => _busy = false);
       toast(context, err);
+      // Con "Confirmar correo" activo, el aviso pide revisar el correo: vuelve a Iniciar sesión.
+      if (err.startsWith('Cuenta creada')) setState(() => _mode = 0);
     }
   }
 
-  /// "Continuar con Google". En el prototipo se simula la cuenta elegida; con
-  /// Supabase OAuth se abre el flujo real y el servidor asigna el rol cliente.
+  /// "Continuar con Google" (Supabase OAuth). Abre el navegador; al volver por el
+  /// enlace io.vetinnis://login-callback la sesión se abre sola. Una cuenta nueva
+  /// siempre es Cliente: el rol lo asigna el servidor.
   Future<void> _doGoogle() async {
     if (_busy) return;
     final state = AppScope.of(context, listen: false);
-    GoogleAccount? simulated;
-    if (state.googleAuth.isSimulated) {
-      simulated = await showAppSheet<GoogleAccount>(context, const _GoogleAccountPicker());
-      if (simulated == null || !mounted) return;
-    }
     setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    final String? err = await state.signInWithGoogle(simulated: simulated);
+    final String? err = await state.signInWithGoogle();
     if (!mounted) return;
-    if (err != null) {
-      setState(() => _busy = false);
-      toast(context, err);
-    }
+    setState(() => _busy = false);
+    if (err != null) toast(context, err);
   }
 
   Widget _googleButton() {
@@ -139,23 +129,6 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
         Expanded(child: Divider(color: C.line)),
       ],
-    );
-  }
-
-  void _fillDemo(String email, String pass) {
-    setState(() {
-      _email.text = email;
-      _pass.text = pass;
-    });
-  }
-
-  Widget _demoChip(String label, IconData icon, String email, String pass) {
-    return ActionChip(
-      avatar: Icon(icon, size: 16, color: C.primaryDark),
-      label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: C.primaryDark)),
-      backgroundColor: C.primarySoft,
-      side: BorderSide.none,
-      onPressed: () => _fillDemo(email, pass),
     );
   }
 
@@ -200,7 +173,7 @@ class _LoginScreenState extends State<LoginScreen> {
         AppButton(_busy ? 'Entrando…' : 'Iniciar sesión', loading: _busy, onPressed: _busy ? null : _doLogin),
         _orDivider(),
         _googleButton(),
-        const Text('Google es solo para clientes (dueños de mascota).',
+        const Text('Con Google las cuentas nuevas se crean como Cliente (dueño de mascota).',
             textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: C.muted)),
         Center(
           child: TextButton(
@@ -215,27 +188,6 @@ class _LoginScreenState extends State<LoginScreen> {
           'El sistema reconoce tu rol y abre el panel que te corresponde.',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 11, color: C.muted),
-        ),
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Cuentas de demostración', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
-              const Text('Toca una para llenar el correo y la contraseña. Solo existen en este prototipo.',
-                  style: TextStyle(fontSize: 11, color: C.muted)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  _demoChip('Cliente', Icons.person_outline, 'mariana.lopez@correo.com', 'Cliente123'),
-                  _demoChip('Recepción', Icons.apartment_outlined, 'recepcion@vetinnis.example', 'Recepcion1'),
-                  _demoChip('Chofer', Icons.local_shipping_outlined, 'ricardo.pena@vetinnis.example', 'Chofer1234'),
-                  _demoChip('Admin', Icons.settings_outlined, 'admin@vetinnis.example', 'Admin1234'),
-                ],
-              ),
-            ],
-          ),
         ),
       ], 12),
     );
@@ -333,65 +285,6 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ),
-    );
-  }
-}
-
-// ======================= GOOGLE (SIMULADO EN EL PROTOTIPO) =======================
-
-/// Selector de cuenta de Google simulado (sin backend). Con Supabase OAuth esta
-/// hoja desaparece: Google muestra su propio selector.
-class _GoogleAccountPicker extends StatefulWidget {
-  const _GoogleAccountPicker();
-
-  @override
-  State<_GoogleAccountPicker> createState() => _GoogleAccountPickerState();
-}
-
-class _GoogleAccountPickerState extends State<_GoogleAccountPicker> {
-  final TextEditingController _name = TextEditingController();
-  final TextEditingController _email = TextEditingController();
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _email.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SheetBody(
-      title: 'Elige una cuenta de Google',
-      subtitle: 'Simulación del prototipo. Tu cuenta se crea como Cliente.',
-      children: [
-        AppCard(
-          onTap: () => Navigator.pop(
-            context,
-            const GoogleAccount(email: 'mariana.lopez@correo.com', name: 'Mariana López'),
-          ),
-          child: const Row(
-            children: [
-              CircleAvatar(radius: 16, backgroundColor: C.primarySoft, child: Text('ML', style: TextStyle(fontSize: 11))),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text('mariana.lopez@correo.com',
-                    overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              ),
-            ],
-          ),
-        ),
-        const SectionLabel('Usar otra cuenta'),
-        AppField(label: 'Nombre', controller: _name, hint: 'Ej. Laura Díaz'),
-        AppField(label: 'Correo de Google', controller: _email, hint: 'nombre@gmail.com', keyboardType: TextInputType.emailAddress),
-        AppButton('Continuar', onPressed: () {
-          if (!Validators.isEmail(_email.text)) {
-            toast(context, 'Escribe un correo válido');
-            return;
-          }
-          Navigator.pop(context, GoogleAccount(email: _email.text.trim(), name: _name.text.trim()));
-        }),
-      ],
     );
   }
 }

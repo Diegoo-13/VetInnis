@@ -1,11 +1,14 @@
-import 'dart:math';
+import 'dart:async';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' as supa;
 
+import '../data/remote_store.dart';
 import '../data/repository.dart';
+import '../data/supabase_config.dart';
 import '../models/models.dart';
-import '../services/google_auth_service.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
 import '../utils/formatters.dart';
@@ -117,65 +120,238 @@ class AppState extends ChangeNotifier {
     Repository? repository,
     LocationService? locationService,
     NotificationService? notificationService,
-    GoogleAuthGateway? googleAuth,
-  })  : repo = repository ?? Repository.seed(DateTime.now()),
+  })  : repo = repository ?? Repository(),
         locationService = locationService ?? const MockLocationService(),
-        notifications = notificationService ?? const SilentNotificationService(),
-        googleAuth = googleAuth ?? const MockGoogleAuthGateway() {
-    currentClientId = repo.clients.first.id;
-    currentDriverId = repo.drivers.first.id;
+        notifications = notificationService ?? const SilentNotificationService() {
+    remote = RemoteStore(repo)
+      ..onError = _onRemoteError
+      ..onDataChanged = _onRemoteDataChanged;
   }
 
   final Repository repo;
   final LocationService locationService;
 
+  /// Conexión con Supabase (Auth + PostgreSQL + Storage).
+  late final RemoteStore remote;
+
   /// Notificaciones nativas del sistema (barra de Android).
   final NotificationService notifications;
 
-  /// Acceso con Google (simulado hoy; Supabase OAuth después).
-  final GoogleAuthGateway googleAuth;
-  final Random _rng = Random();
-
   Role? role;
   String? currentUserId;
-  late String currentClientId;
-  late String currentDriverId;
+  String currentClientId = '';
+  String currentDriverId = '';
   bool _digestSeen = false; // avisos calculados (próximas citas) ya vistos
+
+  // ---------- Arranque (pantalla de carga con porcentaje) ----------
+
+  /// Avance 0..1 de la pantalla de carga inicial.
+  final ValueNotifier<double> bootProgress = ValueNotifier<double>(0);
+
+  /// true cuando terminó de iniciar Supabase y validar la sesión guardada.
+  bool booted = false;
+
+  /// Error fatal de arranque (p. ej. falta configurar Supabase).
+  String? bootError;
+
+  /// Mensaje pendiente para mostrar en la pantalla de acceso o en un aviso.
+  String? pendingMessage;
+
+  /// Se activa al abrir el enlace de recuperación de contraseña.
+  bool _opening = false;
+  bool _closing = false;
+  StreamSubscription<supa.AuthState>? _authSub;
+  Timer? _refreshTimer;
+
+  void _onRemoteError(String message) {
+    pendingMessage = message;
+    notifyListeners();
+  }
+
+  void _onRemoteDataChanged() => notifyListeners();
+
+  /// Quien muestra el mensaje lo consume (una sola vez).
+  String? takeMessage() {
+    final String? m = pendingMessage;
+    pendingMessage = null;
+    return m;
+  }
+
+  /// Inicia Supabase y valida la sesión guardada. Se llama una vez desde main.
+  Future<void> bootstrap() async {
+    booted = false;
+    bootError = null;
+    bootProgress.value = 0.05;
+    try {
+      if (!isSupabaseConfigured) {
+        bootError = 'Falta configurar Supabase (URL y llave pública en lib/data/supabase_config.dart).';
+      } else {
+        await RemoteStore.init();
+        bootProgress.value = 0.4;
+        _authSub ??= remote.authChanges.listen(_onAuthEvent);
+        if (remote.session != null) {
+          bootProgress.value = 0.6;
+          _opening = true;
+          try {
+            final String? err = await _openSession();
+            if (err != null) pendingMessage = err;
+          } finally {
+            _opening = false;
+          }
+        }
+      }
+    } catch (e) {
+      bootError = remote.friendlyError(e);
+    }
+    bootProgress.value = 1;
+    booted = true;
+    notifyListeners();
+  }
+
+  /// Eventos de Supabase Auth: Google (vuelve por el enlace io.vetinnis://) y
+  /// sesiones revocadas.
+  Future<void> _onAuthEvent(supa.AuthState st) async {
+    if (!booted) return;
+    if (st.event == supa.AuthChangeEvent.signedIn && currentUserId == null && !_opening) {
+      _opening = true;
+      try {
+        final String? err = await _openSession();
+        if (err != null) pendingMessage = err;
+      } finally {
+        _opening = false;
+      }
+      notifyListeners();
+    } else if (st.event == supa.AuthChangeEvent.signedOut && currentUserId != null && !_closing) {
+      _clearLocal();
+      notifyListeners();
+    }
+  }
+
+  /// Cada cambio de datos agenda el guardado en Supabase (ver RemoteStore).
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    if (role != null) remote.markDirty();
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    _authSub?.cancel();
+    bootProgress.dispose();
+    super.dispose();
+  }
 
   DateTime get today => dateOnly(DateTime.now());
   DateTime get firstOpenDate => nextOpenDay(today);
   DateTime get reminderDay => nextOpenDay(addDays(today, 1));
 
-  // ======================= AUTENTICACIÓN =======================
+  // ======================= AUTENTICACIÓN (Supabase Auth) =======================
   //
-  // No hay selector de rol: la cuenta ya trae su rol y, al iniciar sesión, la
-  // app abre el panel que le corresponde (ver _Root en main.dart).
-
-  final Map<String, int> _failedLogins = <String, int>{};
-  static const int _maxFailedLogins = 5;
+  // No hay selector de rol: el servidor (tabla `perfiles`) dice qué rol tiene la
+  // cuenta y la app abre el panel que le corresponde (ver _Root en main.dart).
+  // Las contraseñas las guarda Supabase Auth (bcrypt); la app nunca las almacena.
 
   /// La cuenta con la sesión iniciada (cualquier rol).
   AppUser? get currentUser => currentUserId == null ? null : repo.userById(currentUserId!);
 
   AppUser? userById(String id) => repo.userById(id);
 
-  /// Devuelve un mensaje de error o null si el acceso fue correcto.
-  String? login(String email, String pass) {
+  /// Correo y contraseña. Devuelve un mensaje de error o null si fue correcto.
+  Future<String?> login(String email, String pass) async {
     if (email.trim().isEmpty || pass.isEmpty) return 'Completa tu correo y contraseña';
-    final String key = email.trim().toLowerCase();
-    if ((_failedLogins[key] ?? 0) >= _maxFailedLogins) {
-      return 'Demasiados intentos. Usa "Olvidé mi contraseña" para recuperar el acceso.';
+    if (!Validators.isEmail(email)) return 'Escribe un correo válido';
+    _opening = true;
+    try {
+      final String? err = await remote.signIn(email, pass);
+      if (err != null) return err;
+      return await _openSession();
+    } finally {
+      _opening = false;
     }
-    final AppUser? u = repo.userByEmail(email);
-    // Mismo mensaje exista o no el correo, para no revelar qué cuentas existen.
-    if (u == null || u.password == null || u.password != pass) {
-      _failedLogins[key] = (_failedLogins[key] ?? 0) + 1;
-      return 'Correo o contraseña incorrectos';
+  }
+
+  /// Registro de clientes. No hay opciones de rol: TODA cuenta nueva es Cliente
+  /// (lo asigna el servidor con el trigger handle_new_user).
+  Future<String?> register(String name, String email, String phone, String pass, String pass2) async {
+    if (name.trim().isEmpty || email.trim().isEmpty || phone.trim().isEmpty || pass.isEmpty || pass2.isEmpty) {
+      return 'Completa todos los campos para crear tu cuenta';
     }
-    _failedLogins.remove(key);
-    if (!u.active) return 'Tu cuenta está desactivada. Comunícate con la administración de la clínica.';
-    _startSession(u);
-    return null;
+    if (!Validators.isEmail(email)) return 'Escribe un correo válido';
+    if (!Validators.isPhone(phone)) return 'Escribe tu teléfono a 10 dígitos';
+    final String? passErr = Validators.passwordError(pass);
+    if (passErr != null) return passErr;
+    if (pass != pass2) return 'Las contraseñas no coinciden';
+    _opening = true;
+    try {
+      final SignUpResult res = await remote.signUp(name: name, email: email, phone: phone, password: pass);
+      if (res.error != null) return res.error;
+      if (res.needsEmailConfirmation) {
+        return 'Cuenta creada. Revisa tu correo y confirma tu cuenta para poder entrar.';
+      }
+      return await _openSession();
+    } finally {
+      _opening = false;
+    }
+  }
+
+  /// "Continuar con Google". Abre el navegador; al volver, [_onAuthEvent] abre la
+  /// sesión. El rol lo decide el servidor (cliente para cuentas nuevas).
+  Future<String?> signInWithGoogle() => remote.signInWithGoogle();
+
+  /// Carga el perfil y los datos del rol. Si algo falla cierra la sesión.
+  Future<String?> _openSession() async {
+    final String? uid = remote.currentUid;
+    if (uid == null) return 'No se pudo iniciar sesión. Inténtalo de nuevo.';
+    try {
+      final Map<String, dynamic>? prof = await remote.fetchMyProfile();
+      if (prof == null) {
+        await _abort();
+        return 'Tu cuenta aún no está lista. Intenta de nuevo en un momento o comunícate con la clínica.';
+      }
+      if (prof['activo'] == false) {
+        await _abort();
+        return 'Tu cuenta está desactivada. Comunícate con la administración de la clínica.';
+      }
+      final Role r = Role.values.firstWhere((Role x) => x.name == prof['rol'], orElse: () => Role.cliente);
+      final String? err = await remote.loadAll(r, uid);
+      if (err != null) {
+        await _abort();
+        return err;
+      }
+      final AppUser? u = repo.userById(uid);
+      if (u == null) {
+        await _abort();
+        return 'No se encontró tu perfil. Comunícate con la clínica.';
+      }
+      _startSession(u);
+      unawaited(_ensureFolios());
+      _startAutoRefresh();
+      return null;
+    } catch (e) {
+      await _abort();
+      return remote.friendlyError(e);
+    }
+  }
+
+  Future<void> _abort() async {
+    _closing = true;
+    try {
+      await remote.signOut();
+    } finally {
+      _closing = false;
+    }
+    _clearLocal();
+  }
+
+  void _clearLocal() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+    role = null;
+    currentUserId = null;
+    currentClientId = '';
+    currentDriverId = '';
+    repo.clear();
   }
 
   void _startSession(AppUser u) {
@@ -188,128 +364,61 @@ class AppState extends ChangeNotifier {
     _pushPendingNative();
   }
 
-  /// Registro de clientes. No hay opciones de rol: TODA cuenta nueva es Cliente.
-  String? register(String name, String email, String phone, String pass, String pass2) {
-    if (name.trim().isEmpty || email.trim().isEmpty || phone.trim().isEmpty || pass.isEmpty || pass2.isEmpty) {
-      return 'Completa todos los campos para crear tu cuenta';
-    }
-    if (!Validators.isEmail(email)) return 'Escribe un correo válido';
-    if (!Validators.isPhone(phone)) return 'Escribe tu teléfono a 10 dígitos';
-    final String? passErr = Validators.passwordError(pass);
-    if (passErr != null) return passErr;
-    if (pass != pass2) return 'Las contraseñas no coinciden';
-    if (repo.userByEmail(email) != null) return 'Ya existe una cuenta con ese correo';
-    final Client c = Client(
-      id: repo.newId('cli'),
-      name: name.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      password: pass,
-    );
-    repo.clients.add(c);
-    _startSession(c);
-    _digestSeen = true;
-    return null;
+  /// Mantiene folios reservados para poder agendar (cliente y personal).
+  Future<void> _ensureFolios() async {
+    if (role == null || role == Role.chofer) return;
+    if (repo.folioStock < 5) await remote.reserveFolios();
   }
 
-  /// "Continuar con Google" (solo clientes).
-  ///
-  /// PROTOTIPO: [googleAuth] simula la cuenta de Google elegida. Con Supabase
-  /// se reemplaza por `SupabaseGoogleAuthGateway` (ver
-  /// lib/services/google_auth_service.dart) y el rol `cliente` lo asigna el
-  /// trigger `handle_new_user` del servidor: la app NUNCA envía un rol.
-  Future<String?> signInWithGoogle({GoogleAccount? simulated}) async {
-    final GoogleAccount? acc = googleAuth.isSimulated ? simulated : await googleAuth.signIn();
-    if (acc == null) return 'Inicio con Google cancelado';
-    if (!Validators.isEmail(acc.email)) return 'La cuenta de Google no trae un correo válido';
-    final AppUser? existing = repo.userByEmail(acc.email);
-    if (existing != null) {
-      // Google solo puede abrir cuentas de cliente; el personal entra con su contraseña.
-      if (existing.role != Role.cliente) return 'Esta cuenta es del personal: entra con correo y contraseña';
-      if (!existing.active) return 'Tu cuenta está desactivada. Comunícate con la clínica.';
-      _startSession(existing);
-      return null;
-    }
-    final Client c = Client(
-      id: repo.newId('cli'),
-      name: acc.name.trim().isEmpty ? acc.email.split('@').first : acc.name.trim(),
-      email: acc.email.trim(),
-      phone: '', // lo completa en "Editar mis datos"
-      password: null,
-    );
-    repo.clients.add(c);
-    _startSession(c);
-    _digestSeen = true;
-    return null;
+  /// Vuelve a leer del servidor cada 45 s para ver los cambios de otras personas.
+  void _startAutoRefresh() {
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 45), (_) => refreshNow());
   }
 
-  void logout() {
-    role = null;
-    currentUserId = null;
+  /// Recarga ahora (al volver a abrir la app o con "jalar para actualizar").
+  Future<void> refreshNow() async {
+    if (role == null) return;
+    await remote.refreshIfIdle();
+    unawaited(_ensureFolios());
+  }
+
+  Future<void> logout() async {
+    _closing = true;
+    try {
+      _refreshTimer?.cancel();
+      await remote.flush();
+      await remote.signOut();
+    } finally {
+      _closing = false;
+    }
+    _clearLocal();
     notifyListeners();
   }
 
-  // ---------- Olvidé mi contraseña (OTP simulado) ----------
+  // ---------- Olvidé mi contraseña (correo con código de 6 dígitos) ----------
 
-  String? _otpEmail;
-  String? _otpCode;
-  DateTime? _otpExpires;
-  int _otpTries = 0;
-
-  /// Paso 1: pide el correo y genera un código de 6 dígitos. Responde igual
+  /// Paso 1: Supabase envía el correo con la plantilla de INNIS. Responde igual
   /// exista o no la cuenta (no revela qué correos están registrados).
-  String? requestPasswordReset(String email) {
+  Future<String?> requestPasswordReset(String email) async {
     if (!Validators.isEmail(email)) return 'Escribe un correo válido';
-    _otpEmail = null;
-    _otpCode = null;
-    final AppUser? u = repo.userByEmail(email);
-    if (u != null) {
-      _otpEmail = u.email.toLowerCase();
-      _otpCode = (100000 + _rng.nextInt(900000)).toString();
-      _otpExpires = DateTime.now().add(const Duration(minutes: 10));
-      _otpTries = 0;
-    }
-    return null;
+    final String? err = await remote.sendPasswordReset(email);
+    // Un fallo de red sí se avisa; "no existe la cuenta" nunca se distingue.
+    return err;
   }
 
-  /// SOLO PROTOTIPO: como no hay correo ni SMS, la pantalla muestra el código.
-  /// En producción este método no existe: el código llega por correo.
-  String? otpPreviewFor(String email) =>
-      _otpEmail == email.trim().toLowerCase() ? _otpCode : null;
-
-  /// Paso 2: valida el código y cambia la contraseña.
-  String? resetPasswordWithOtp({
+  /// Paso 2: valida el código del correo y guarda la contraseña nueva.
+  Future<String?> resetPasswordWithOtp({
     required String email,
     required String code,
     required String next,
     required String confirm,
-  }) {
-    final String e = email.trim().toLowerCase();
-    if (_otpCode == null || _otpEmail != e) return 'Solicita primero un código';
-    if (_otpExpires == null || DateTime.now().isAfter(_otpExpires!)) {
-      _otpCode = null;
-      return 'El código venció. Solicita uno nuevo.';
-    }
-    if (_otpTries >= 3) {
-      _otpCode = null;
-      return 'Demasiados intentos. Solicita un código nuevo.';
-    }
-    if (code.trim() != _otpCode) {
-      _otpTries++;
-      return 'El código no es correcto';
-    }
+  }) async {
+    if (code.trim().length !< 8) return 'Escribe el código de 8 dígitos que llegó a tu correo';
     final String? passErr = Validators.passwordError(next);
     if (passErr != null) return passErr;
     if (next != confirm) return 'Las contraseñas no coinciden';
-    final AppUser? u = repo.userByEmail(email);
-    if (u == null) return 'Solicita primero un código';
-    u.password = next;
-    u.mustChangePassword = false;
-    _otpCode = null;
-    _otpEmail = null;
-    _failedLogins.remove(e);
-    notifyListeners();
-    return null;
+    return remote.resetPasswordWithCode(email: email, code: code, newPassword: next);
   }
 
   // ======================= BÚSQUEDAS =======================
@@ -632,10 +741,11 @@ class AppState extends ChangeNotifier {
     if (!needsPhone && phone.trim().isNotEmpty && !Validators.isPhone(phone)) {
       return 'El teléfono debe tener 10 dígitos';
     }
-    final AppUser? other = repo.userByEmail(email);
-    if (other != null && other.id != u.id) return 'Ese correo ya pertenece a otra cuenta';
+    // El correo es el de acceso (Supabase Auth): no se cambia desde aquí.
+    if (email.trim().toLowerCase() != u.email.toLowerCase()) {
+      return 'El correo de acceso no se puede cambiar desde la app';
+    }
     u.name = name.trim();
-    u.email = email.trim();
     u.phone = phone.trim();
     notifyListeners();
     return null;
@@ -655,17 +765,34 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  String? changePassword({required String current, required String next, required String confirm}) {
+  Future<String?> changePassword({required String current, required String next, required String confirm}) async {
     final AppUser? u = currentUser;
     if (u == null) return 'Inicia sesión de nuevo';
-    if (u.password != current) return 'La contraseña actual no es correcta';
+    if (current.isEmpty) return 'Escribe tu contraseña actual';
     final String? passErr = Validators.passwordError(next);
     if (passErr != null) return passErr;
     if (next != confirm) return 'Las contraseñas nuevas no coinciden';
     if (next == current) return 'La nueva contraseña debe ser distinta a la actual';
-    u.password = next;
+    final String? err = await remote.changePassword(current: current, next: next);
+    if (err != null) return err;
     u.mustChangePassword = false;
     notifyListeners();
+    return null;
+  }
+
+  /// Primer inicio de sesión de un empleado: cambia la contraseña provisional
+  /// (no pide la actual porque acaba de entrar con ella).
+  Future<String?> setFirstPassword({required String next, required String confirm}) async {
+    final AppUser? u = currentUser;
+    if (u == null) return 'Inicia sesión de nuevo';
+    final String? passErr = Validators.passwordError(next);
+    if (passErr != null) return passErr;
+    if (next != confirm) return 'Las contraseñas no coinciden';
+    final String? err = await remote.setNewPassword(next);
+    if (err != null) return err;
+    u.mustChangePassword = false;
+    notifyListeners();
+    await remote.flush();
     return null;
   }
 
@@ -880,6 +1007,10 @@ class AppState extends ChangeNotifier {
   }
 
   String? _validateItems(String clientId, List<BookingItem> items) {
+    if (!repo.hasFolio) {
+      unawaited(_ensureFolios());
+      return 'Conectando con el servidor. Inténtalo de nuevo en unos segundos.';
+    }
     if (items.isEmpty) return 'Elige al menos una mascota y un servicio';
     final Set<String> seen = <String>{};
     for (final BookingItem it in items) {
@@ -909,7 +1040,7 @@ class AppState extends ChangeNotifier {
     for (final BookingItem it in items) {
       for (final String sid in it.serviceIds) {
         details.add(AppointmentDetail.fromService(
-          id: 'a$id-d${order + 1}',
+          id: repo.newId('d'),
           petId: it.petId,
           service: serviceById(sid)!,
           order: order,
@@ -2042,6 +2173,7 @@ class AppState extends ChangeNotifier {
       if (block != null) return block;
     }
     r.status = next;
+    if (role == Role.chofer) unawaited(_driverAdvanceRemote(r.id));
     _notifyClient(
       r.clientId,
       'Recolección a domicilio · ${folioText(r.appointmentId)}',
@@ -2055,6 +2187,17 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
     return null;
+  }
+
+  /// El chofer no escribe tablas: el servidor valida el paso, avisa al cliente y
+  /// guarda el nuevo estado. Si lo rechaza, se vuelve a cargar la ruta real.
+  Future<void> _driverAdvanceRemote(String reqId) async {
+    final String? err = await remote.driverAdvance(reqId);
+    if (err != null) {
+      pendingMessage = err;
+      await remote.refreshIfIdle();
+    }
+    notifyListeners();
   }
 
   /// Texto para avisar al cliente (Recepción) según el estado del servicio.
@@ -2204,12 +2347,13 @@ class AppState extends ChangeNotifier {
   /// CREAR EMPLEADO (solo Administrador): nombre, correo, rol y contraseña
   /// provisional. El empleado debe cambiarla en su primer inicio de sesión.
   /// Un chofer nuevo queda sin vehículo: el Admin lo completa al editarlo.
-  String? createEmployee({
+  Future<String?> createEmployee({
     required String name,
     required String email,
     required Role roleOf,
     required String tempPassword,
-  }) {
+    String phone = '',
+  }) async {
     if (!isAdminLevel) return 'Solo la administración puede crear empleados';
     if (roleOf == Role.cliente) return 'Los clientes se registran solos desde la app';
     if (!creatableRoles.contains(roleOf)) return 'No tienes permiso para crear ese tipo de cuenta';
@@ -2218,30 +2362,22 @@ class AppState extends ChangeNotifier {
     if (repo.userByEmail(email) != null) return 'Ya existe una cuenta con ese correo';
     final String? passErr = Validators.passwordError(tempPassword);
     if (passErr != null) return passErr;
-    if (roleOf == Role.chofer) {
-      repo.drivers.add(Driver(
-        id: repo.newId('drv'),
-        name: name.trim(),
-        email: email.trim(),
-        password: tempPassword,
-        mustChangePassword: true,
-      ));
-    } else {
-      repo.staff.add(AppUser(
-        id: repo.newId('usr'),
-        role: roleOf,
-        name: name.trim(),
-        email: email.trim(),
-        password: tempPassword,
-        mustChangePassword: true,
-      ));
-    }
-    notifyListeners();
+    // Función segura del servidor (no se usa la llave service_role en la app).
+    await remote.flush();
+    final String? err = await remote.createEmployee(
+      name: name,
+      email: email,
+      role: roleOf,
+      tempPassword: tempPassword,
+      phone: phone,
+    );
+    if (err != null) return err;
+    await refreshNow();
     return null;
   }
 
   /// Elimina una cuenta de Recepción/Administración (no la propia ni el último admin).
-  String? deleteStaff(String id) {
+  Future<String?> deleteStaff(String id) async {
     final AppUser? u = repo.staff.where((AppUser x) => x.id == id).isEmpty
         ? null
         : repo.staff.firstWhere((AppUser x) => x.id == id);
@@ -2251,8 +2387,10 @@ class AppState extends ChangeNotifier {
     if (u.role.isAdminLevel && _activeAdmins() <= 1 && u.active) {
       return 'Debe existir al menos un administrador activo';
     }
-    repo.staff.removeWhere((AppUser x) => x.id == id);
-    notifyListeners();
+    await remote.flush();
+    final String? err = await remote.deleteEmployee(id);
+    if (err != null) return err;
+    await refreshNow();
     return null;
   }
 
@@ -2275,10 +2413,10 @@ class AppState extends ChangeNotifier {
     if (name.trim().isEmpty) return 'Escribe el nombre';
     if (!Validators.isEmail(email)) return 'Escribe un correo válido';
     if (phone.trim().isNotEmpty && !Validators.isPhone(phone)) return 'El teléfono debe tener 10 dígitos';
-    final AppUser? other = repo.userByEmail(email);
-    if (other != null && other.id != u.id) return 'Ese correo ya pertenece a otra cuenta';
+    if (email.trim().toLowerCase() != u.email.toLowerCase()) {
+      return 'El correo de acceso no se puede cambiar. Crea una cuenta nueva si cambió.';
+    }
     u.name = name.trim();
-    u.email = email.trim();
     u.phone = phone.trim();
     notifyListeners();
     return null;
@@ -2326,13 +2464,14 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  String? deleteDriver(String id) {
+  Future<String?> deleteDriver(String id) async {
     if (!isAdminLevel) return 'Solo la administración puede eliminar choferes';
     if (repo.drivers.length <= 1) return 'Debe existir al menos un chofer';
     if (driverActiveCount(id) > 0) return 'Tiene rutas en curso: concluye o reasigna sus servicios primero';
-    repo.drivers.removeWhere((Driver d) => d.id == id);
-    if (currentDriverId == id) currentDriverId = repo.drivers.first.id;
-    notifyListeners();
+    await remote.flush();
+    final String? err = await remote.deleteEmployee(id);
+    if (err != null) return err;
+    await refreshNow();
     return null;
   }
 

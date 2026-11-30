@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -7,13 +8,17 @@ import '../theme.dart';
 
 /// Tipos de avatar ilustrado. Cada especie común tiene su dibujo; el resto
 /// usa una huella.
-enum _Kind { perro, gato, conejo, ave, reptil, caballo, burro, cerdo, vaca, otro }
+enum _Kind { perro, gato, conejo, tortuga, hamster, cuyo, ave, reptil, erizo, caballo, burro, cerdo, vaca, otro }
 
 _Kind _kindFor(String species) {
   final String s = species.toLowerCase();
   if (s.startsWith('perr')) return _Kind.perro;
   if (s.startsWith('gat')) return _Kind.gato;
   if (s.startsWith('conej')) return _Kind.conejo;
+  if (s.startsWith('tortug')) return _Kind.tortuga;
+  if (s.startsWith('hám') || s.startsWith('ham')) return _Kind.hamster;
+  if (s.startsWith('cuy') || s.startsWith('cobay')) return _Kind.cuyo;
+  if (s.startsWith('eriz') || s.startsWith('hur')) return _Kind.erizo;
   if (s.startsWith('ave') || s.contains('perico') || s.contains('loro') || s.contains('pájaro')) return _Kind.ave;
   if (s.startsWith('burr') || s.startsWith('asn') || s.startsWith('mul')) return _Kind.burro;
   if (s.startsWith('caball') || s.startsWith('yegu') || s.startsWith('pon')) return _Kind.caballo;
@@ -21,7 +26,6 @@ _Kind _kindFor(String species) {
     return _Kind.cerdo;
   }
   if (s.startsWith('rept') ||
-      s.startsWith('tortug') ||
       s.startsWith('iguan') ||
       s.startsWith('gecko') ||
       s.startsWith('lagart') ||
@@ -44,6 +48,14 @@ Color _bgFor(_Kind k) {
       return C.cat2Soft;
     case _Kind.conejo:
       return const Color(0xFFEDE7F6);
+    case _Kind.tortuga:
+      return const Color(0xFFDDF3E8);
+    case _Kind.hamster:
+      return const Color(0xFFFFF0DD);
+    case _Kind.cuyo:
+      return const Color(0xFFF5ECE0);
+    case _Kind.erizo:
+      return const Color(0xFFEFE6DC);
     case _Kind.ave:
       return const Color(0xFFDFF5E1);
     case _Kind.reptil:
@@ -146,6 +158,18 @@ class _FacePainter extends CustomPainter {
         break;
       case _Kind.conejo:
         _rabbit(canvas);
+        break;
+      case _Kind.tortuga:
+        _turtle(canvas);
+        break;
+      case _Kind.hamster:
+        _hamster(canvas);
+        break;
+      case _Kind.cuyo:
+        _guineaPig(canvas);
+        break;
+      case _Kind.erizo:
+        _hedgehog(canvas);
         break;
       case _Kind.ave:
         _bird(canvas);
@@ -267,6 +291,142 @@ class _FacePainter extends CustomPainter {
     // Mejillas.
     canvas.drawCircle(const Offset(20, 45), 3, _fill(0x55F6B9C9));
     canvas.drawCircle(const Offset(44, 45), 3, _fill(0x55F6B9C9));
+  }
+
+  /// Tortuga: caparazón con placas, cabeza verde clara y patitas.
+  void _turtle(Canvas canvas) {
+    canvas.drawCircle(const Offset(32, 32), 32, _fill(0xFFDDF3E8));
+    // Patitas.
+    canvas.drawOval(Rect.fromCenter(center: const Offset(13, 38), width: 12, height: 9), _fill(0xFF9CCB6E));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(51, 38), width: 12, height: 9), _fill(0xFF9CCB6E));
+    // Caparazón.
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 26), width: 48, height: 36), _fill(0xFF6B8E3D));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 26), width: 48, height: 36), _stroke(0xFF4E6B2A, 2));
+    final Paint plate = _fill(0xFF8DB354);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 21), width: 14, height: 11), plate);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(19, 28), width: 11, height: 10), plate);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(45, 28), width: 11, height: 10), plate);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 33), width: 12, height: 8), plate);
+    // Cabeza.
+    canvas.drawCircle(const Offset(32, 46), 13, _fill(0xFFA8D67A));
+    _eyes(canvas, 44, 6, 0xFF2A3B1A, 2.4);
+    canvas.drawPath(
+        Path()
+          ..moveTo(27.5, 50)
+          ..quadraticBezierTo(32, 54, 36.5, 50),
+        _stroke(0xFF3F6B24, 1.5));
+    canvas.drawCircle(const Offset(23, 49), 2.2, _fill(0x55F48FB1));
+    canvas.drawCircle(const Offset(41, 49), 2.2, _fill(0x55F48FB1));
+  }
+
+  /// Hámster: carita redonda color miel, mejillas llenas y dientitos.
+  void _hamster(Canvas canvas) {
+    canvas.drawCircle(const Offset(32, 32), 32, _fill(0xFFFFF0DD));
+    // Orejas redondas.
+    canvas.drawCircle(const Offset(16, 18), 8, _fill(0xFFD9A263));
+    canvas.drawCircle(const Offset(48, 18), 8, _fill(0xFFD9A263));
+    canvas.drawCircle(const Offset(16, 18), 4.6, _fill(0xFFF6B9C9));
+    canvas.drawCircle(const Offset(48, 18), 4.6, _fill(0xFFF6B9C9));
+    // Cabeza.
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 38), width: 48, height: 42), _fill(0xFFF3C98B));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 23), width: 10, height: 13), _fill(0xFFD9A263));
+    // Hocico claro y mejillas.
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 46), width: 30, height: 20), _fill(0xFFFFF5E4));
+    canvas.drawCircle(const Offset(15, 44), 4.4, _fill(0x66F08A9C));
+    canvas.drawCircle(const Offset(49, 44), 4.4, _fill(0x66F08A9C));
+    _eyes(canvas, 35, 9, 0xFF2A1B10, 2.6);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 41), width: 6, height: 4.2), _fill(0xFFE88AA0));
+    canvas.drawPath(
+        Path()
+          ..moveTo(32, 43)
+          ..quadraticBezierTo(30, 47, 27, 46),
+        _stroke(0xFF8A6A4A, 1.2));
+    canvas.drawPath(
+        Path()
+          ..moveTo(32, 43)
+          ..quadraticBezierTo(34, 47, 37, 46),
+        _stroke(0xFF8A6A4A, 1.2));
+    // Dientitos.
+    final Paint tooth = _fill(0xFFFFFFFF);
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(29.4, 46.5, 2.8, 4.2), const Radius.circular(0.8)), tooth);
+    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(32.2, 46.5, 2.8, 4.2), const Radius.circular(0.8)), tooth);
+    // Bigotes.
+    final Paint whisk = _stroke(0xFFB98A55, 1.1);
+    canvas.drawLine(const Offset(16, 40), const Offset(7, 38), whisk);
+    canvas.drawLine(const Offset(16, 44), const Offset(7, 46), whisk);
+    canvas.drawLine(const Offset(48, 40), const Offset(57, 38), whisk);
+    canvas.drawLine(const Offset(48, 44), const Offset(57, 46), whisk);
+  }
+
+  /// Cuyo (cobaya): cabeza redondeada tricolor, orejas caídas y naricita rosa.
+  void _guineaPig(Canvas canvas) {
+    canvas.drawCircle(const Offset(32, 32), 32, _fill(0xFFF5ECE0));
+    // Orejas caídas.
+    canvas.drawOval(Rect.fromCenter(center: const Offset(12, 27), width: 12, height: 18), _fill(0xFFB9855A));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(52, 27), width: 12, height: 18), _fill(0xFF5A3A24));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(12.5, 28), width: 6, height: 11), _fill(0xFFF0B7BF));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(51.5, 28), width: 6, height: 11), _fill(0xFFF0B7BF));
+    // Cabeza tricolor (las manchas se recortan a la cabeza).
+    final Rect head = Rect.fromCenter(center: const Offset(32, 36), width: 44, height: 42);
+    canvas.drawOval(head, _fill(0xFFFFF7EB));
+    canvas.save();
+    canvas.clipPath(Path()..addOval(head));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(22, 24), width: 26, height: 22), _fill(0xFFD98B4A));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(45, 25), width: 18, height: 18), _fill(0xFF5A3A24));
+    canvas.restore();
+    canvas.drawOval(head, _stroke(0xFFE7D3B5, 1.2));
+    _eyes(canvas, 36, 8, 0xFF2A1B10, 2.7);
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 43), width: 9, height: 5.6), _fill(0xFFE88AA0));
+    canvas.drawPath(
+        Path()
+          ..moveTo(32, 45.5)
+          ..quadraticBezierTo(30, 50, 26.5, 48.5),
+        _stroke(0xFF8A6A4A, 1.2));
+    canvas.drawPath(
+        Path()
+          ..moveTo(32, 45.5)
+          ..quadraticBezierTo(34, 50, 37.5, 48.5),
+        _stroke(0xFF8A6A4A, 1.2));
+    canvas.drawCircle(const Offset(20, 45), 3, _fill(0x55F08A9C));
+    canvas.drawCircle(const Offset(44, 45), 3, _fill(0x55F08A9C));
+  }
+
+  /// Erizo / hurón: corona de púas, carita clara y hocico puntiagudo.
+  void _hedgehog(Canvas canvas) {
+    canvas.drawCircle(const Offset(32, 32), 32, _fill(0xFFEFE6DC));
+    // Púas alrededor de la cabeza (mitad superior y costados).
+    const Offset c = Offset(32, 38);
+    for (int i = 0; i < 17; i++) {
+      final double a = math.pi * (1.0 + i / 16.0);
+      final double a1 = a - 0.16;
+      final double a2 = a + 0.16;
+      canvas.drawPath(
+          Path()
+            ..moveTo(c.dx + 21 * math.cos(a1), c.dy + 21 * math.sin(a1))
+            ..lineTo(c.dx + 33 * math.cos(a), c.dy + 33 * math.sin(a))
+            ..lineTo(c.dx + 21 * math.cos(a2), c.dy + 21 * math.sin(a2))
+            ..close(),
+          _fill(i.isEven ? 0xFF5C4631 : 0xFF7A5E43));
+    }
+    canvas.drawCircle(const Offset(32, 38), 22, _fill(0xFF6B523A));
+    // Orejitas.
+    canvas.drawCircle(const Offset(18, 31), 4.6, _fill(0xFFE3B88A));
+    canvas.drawCircle(const Offset(46, 31), 4.6, _fill(0xFFE3B88A));
+    // Cara clara.
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 44), width: 34, height: 28), _fill(0xFFF1D3B0));
+    canvas.drawOval(Rect.fromCenter(center: const Offset(32, 50), width: 18, height: 14), _fill(0xFFE8BF93));
+    _eyes(canvas, 41, 8, 0xFF2A1B10, 2.5);
+    canvas.drawCircle(const Offset(32, 52), 3.2, _fill(0xFF2A1B10));
+    canvas.drawPath(
+        Path()
+          ..moveTo(32, 55)
+          ..quadraticBezierTo(32, 58, 28, 57.5),
+        _stroke(0xFF6B523A, 1.2));
+    canvas.drawPath(
+        Path()
+          ..moveTo(32, 55)
+          ..quadraticBezierTo(32, 58, 36, 57.5),
+        _stroke(0xFF6B523A, 1.2));
   }
 
   void _bird(Canvas canvas) {

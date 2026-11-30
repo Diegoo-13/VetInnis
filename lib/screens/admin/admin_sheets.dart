@@ -426,6 +426,7 @@ class _EmployeeSheetState extends State<EmployeeSheet> {
   final TextEditingController _email = TextEditingController();
   final TextEditingController _pass = TextEditingController();
   Role _role = Role.recepcion;
+  bool _busy = false;
 
   /// Última contraseña generada (se muestra para copiarla).
   String? _generated;
@@ -528,13 +529,17 @@ class _EmployeeSheetState extends State<EmployeeSheet> {
             'Compártela con el empleado por un medio privado. Se le pedirá cambiarla al entrar.',
             style: TextStyle(fontSize: 11, color: C.muted),
           ),
-        AppButton('Crear empleado', onPressed: () {
-          final String? err = state.createEmployee(
+        AppButton(_busy ? 'Creando…' : 'Crear empleado', loading: _busy, onPressed: _busy ? null : () async {
+          setState(() => _busy = true);
+          // La cuenta se crea en el servidor (Supabase Auth) con una función segura.
+          final String? err = await state.createEmployee(
             name: _name.text,
             email: _email.text,
             roleOf: _role,
             tempPassword: _pass.text,
           );
+          if (!context.mounted) return;
+          setState(() => _busy = false);
           finishSheet(context, err, 'Empleado creado');
         }),
       ],
@@ -772,7 +777,7 @@ class _BulkDiscountSheetState extends State<BulkDiscountSheet> {
                     style: const TextStyle(
                         fontSize: 12, color: C.muted, decoration: TextDecoration.lineThrough)),
                 const SizedBox(width: 8),
-                Text(money((s.price * (100 - pct) / 100).round()),
+                Text(money((s.price * (100 - pct!) / 100).round()),
                     style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: C.good)),
               ],
             ),

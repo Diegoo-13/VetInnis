@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../logic/app_scope.dart';
@@ -17,9 +19,13 @@ import 'admin_sheets.dart';
 class AdminStaffTab extends StatelessWidget {
   const AdminStaffTab({super.key});
 
-  void _run(BuildContext context, String? Function() action, String okMsg) {
-    final String? err = action();
-    toast(context, err ?? okMsg);
+  /// Ejecuta una acción (sincrónica o del servidor) y avisa el resultado.
+  Future<void> _run(BuildContext context, FutureOr<String?> Function() action, String okMsg) async {
+    // Se toma antes del await: la fila puede desaparecer al eliminarla.
+    final ScaffoldMessengerState m = ScaffoldMessenger.of(context);
+    final String? err = await action();
+    m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(content: Text(err ?? okMsg), duration: const Duration(milliseconds: 2600)));
   }
 
   PillKind _kindOf(DoctorStatus s) {

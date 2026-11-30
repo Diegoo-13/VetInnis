@@ -62,8 +62,7 @@ class _RecepDomicilioTabState extends State<RecepDomicilioTab> {
               TextButton.icon(
                 style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
                 icon: const Icon(Icons.edit_location_alt_outlined, size: 16),
-                label: Text(r.hasCoordinates ? 'Corregir ubicación' : 'Agregar ubicación exacta',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                label: const Text('Corregir ubicación', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 onPressed: () => _editLocation(state, r),
               ),
           ],

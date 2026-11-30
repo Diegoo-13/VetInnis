@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -5,13 +7,13 @@ import 'package:image_picker/image_picker.dart';
 import '../logic/app_scope.dart';
 import '../logic/app_state.dart';
 import '../models/models.dart';
-import '../services/camera_permission.dart';
 import '../theme.dart';
 import '../utils/formatters.dart';
 import '../utils/validators.dart';
 import '../widgets/clinic_sheets.dart';
 import '../widgets/common.dart';
 import '../widgets/contact_widgets.dart';
+import '../widgets/pet_form_widgets.dart';
 import 'forgot_password_screen.dart';
 
 /// UN SOLO perfil para todos los roles: foto circular, nombre, correo,
@@ -29,18 +31,11 @@ class ProfileTab extends StatelessWidget {
 
   Future<void> _pick(BuildContext context, ImageSource source) async {
     final AppState state = AppScope.of(context, listen: false);
-    // Permiso explícito de cámara (Android) ANTES de abrir image_picker.
-    if (source == ImageSource.camera && !await ensureCameraPermission(context)) return;
-    if (!context.mounted) return;
-    try {
-      final XFile? file = await ImagePicker().pickImage(source: source, maxWidth: 800, imageQuality: 85);
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      state.setPhoto(bytes);
-      if (context.mounted) toast(context, 'Foto de perfil actualizada');
-    } catch (_) {
-      if (context.mounted) toast(context, 'No se pudo abrir la ${source == ImageSource.camera ? 'cámara' : 'galería'}');
-    }
+    // Cámara/galería + recorte circular (siempre).
+    final Uint8List? bytes = await pickPhotoBytes(context, source);
+    if (bytes == null) return;
+    state.setPhoto(bytes);
+    if (context.mounted) toast(context, 'Foto de perfil actualizada');
   }
 
   void _photoSheet(BuildContext context) {
@@ -262,7 +257,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
       title: 'Editar mis datos',
       children: [
         AppField(label: 'Nombre', controller: _name),
-        AppField(label: 'Correo', controller: _email, keyboardType: TextInputType.emailAddress),
+        AppField(label: 'Correo (es tu acceso, no se puede cambiar)', controller: _email, readOnly: true),
         AppField(label: 'Teléfono', controller: _phone, keyboardType: TextInputType.phone),
         AppButton('Guardar', onPressed: () {
           final String? err = state.updateProfile(name: _name!.text, email: _email!.text, phone: _phone!.text);
@@ -293,6 +288,7 @@ class _PasswordSheetState extends State<_PasswordSheet> {
   final TextEditingController _current = TextEditingController();
   final TextEditingController _next = TextEditingController();
   final TextEditingController _confirm = TextEditingController();
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -328,8 +324,11 @@ class _PasswordSheetState extends State<_PasswordSheet> {
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: C.primaryDark)),
           ),
         ),
-        AppButton('Actualizar contraseña', onPressed: () {
-          final String? err = state.changePassword(current: _current.text, next: _next.text, confirm: _confirm.text);
+        AppButton(_busy ? 'Actualizando…' : 'Actualizar contraseña', loading: _busy, onPressed: _busy ? null : () async {
+          setState(() => _busy = true);
+          final String? err = await state.changePassword(current: _current.text, next: _next.text, confirm: _confirm.text);
+          if (!context.mounted) return;
+          setState(() => _busy = false);
           if (err != null) {
             toast(context, err);
             return;

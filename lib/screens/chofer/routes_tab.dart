@@ -240,35 +240,11 @@ class ChoferRouteDetailScreen extends StatelessWidget {
   const ChoferRouteDetailScreen({super.key, required this.reqId});
   final String reqId;
 
-  /// Botón "Navegar al domicilio": el chofer elige Google Maps o Waze y se abre
-  /// la app externa con la dirección (o las coordenadas). No hay GPS en vivo.
+  /// Botón "Navegar al domicilio": abre Google Maps SIEMPRE con la ruta desde la
+  /// clínica (origen fijo 21.159356, -100.928450) hasta el domicilio del cliente.
+  /// No hay GPS en vivo dentro de la app.
   void _navigate(BuildContext context, DriverRouteView r) {
-    showAppSheet<void>(
-      context,
-      Builder(builder: (BuildContext ctx) {
-        return SheetBody(
-          title: 'Navegar al domicilio',
-          subtitle: r.hasCoordinates
-              ? '${r.address}\nSe abrirá el punto exacto que compartió el cliente.'
-              : '${r.address}\nSin coordenadas: el mapa buscará la dirección escrita.',
-          children: [
-            AppButton('Abrir en Google Maps', icon: Icons.map_outlined, onPressed: () {
-              runLaunch(context, ContactLauncher.openUrl(r.googleMapsUrl), 'No se pudo abrir Google Maps');
-              Navigator.pop(ctx);
-            }),
-            AppButton('Abrir en Waze', icon: Icons.navigation_outlined, kind: BtnKind.accent, onPressed: () {
-              runLaunch(context, ContactLauncher.openUrl(r.wazeUrl), 'No se pudo abrir Waze');
-              Navigator.pop(ctx);
-            }),
-            AppButton('Ver ruta desde la clínica', icon: Icons.alt_route, kind: BtnKind.ghost, onPressed: () {
-              runLaunch(context, ContactLauncher.openUrl(r.routeFromClinicUrl), 'No se pudo abrir Google Maps');
-              Navigator.pop(ctx);
-            }),
-            AppButton('Cancelar', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx)),
-          ],
-        );
-      }),
-    );
+    runLaunch(context, ContactLauncher.openUrl(r.routeFromClinicUrl), 'No se pudo abrir Google Maps');
   }
 
   @override

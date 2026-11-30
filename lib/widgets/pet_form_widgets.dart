@@ -9,6 +9,7 @@ import '../services/camera_permission.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'pet_avatar.dart';
+import 'photo_cropper_dialog.dart';
 
 // =============================================================================
 // Piezas del formulario de mascota (Cliente y Recepción):
@@ -21,16 +22,19 @@ import 'pet_avatar.dart';
 bool get deviceHasCamera =>
     !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
-/// Abre la cámara o la galería y devuelve los bytes de la imagen (o null si el
-/// usuario canceló o no hubo permiso).
+/// Abre la cámara o la galería y SIEMPRE pasa la foto por el recorte circular
+/// ([CircularPhotoCropperDialog]). Devuelve el PNG recortado (o null si el
+/// usuario canceló o no hubo permiso). Lo usan Perfil, Mascota y Médico.
 Future<Uint8List?> pickPhotoBytes(BuildContext context, ImageSource source) async {
   // Permiso explícito de cámara (Android) ANTES de abrir image_picker.
   if (source == ImageSource.camera && !await ensureCameraPermission(context)) return null;
   if (!context.mounted) return null;
   try {
-    final XFile? file = await ImagePicker().pickImage(source: source, maxWidth: 800, imageQuality: 80);
+    final XFile? file = await ImagePicker().pickImage(source: source, maxWidth: 1600, imageQuality: 90);
     if (file == null) return null;
-    return await file.readAsBytes();
+    final Uint8List original = await file.readAsBytes();
+    if (!context.mounted) return null;
+    return await showCircularPhotoCropper(context, original);
   } catch (_) {
     if (context.mounted) {
       toast(context, 'No se pudo abrir la ${source == ImageSource.camera ? 'cámara' : 'galería'}');

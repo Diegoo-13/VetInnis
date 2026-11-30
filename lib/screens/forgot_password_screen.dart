@@ -5,9 +5,9 @@ import '../theme.dart';
 import '../utils/validators.dart';
 import '../widgets/common.dart';
 
-/// "Olvidé mi contraseña": 1) se pide el correo, 2) se escribe el código OTP
-/// y la nueva contraseña. Como todavía no hay servidor de correo, el código se
-/// muestra en pantalla (SOLO en el prototipo).
+/// "Olvidé mi contraseña": 1) se pide el correo (Supabase envía el correo con la
+/// plantilla de INNIS), 2) se escribe el código de 8 dígitos del correo y la
+/// nueva contraseña.
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key, this.initialEmail});
 
@@ -39,9 +39,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     if (_busy) return;
     final state = AppScope.of(context, listen: false);
     setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 700));
+    final String? err = await state.requestPasswordReset(_email.text);
     if (!mounted) return;
-    final String? err = state.requestPasswordReset(_email.text);
     setState(() {
       _busy = false;
       if (err == null) _step = 1;
@@ -53,14 +52,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     if (_busy) return;
     final state = AppScope.of(context, listen: false);
     setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    if (!mounted) return;
-    final String? err = state.resetPasswordWithOtp(
+    final String? err = await state.resetPasswordWithOtp(
       email: _email.text,
       code: _code.text,
       next: _pass.text,
       confirm: _pass2.text,
     );
+    if (!mounted) return;
     if (err != null) {
       setState(() => _busy = false);
       toast(context, err);
@@ -78,15 +76,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final String? preview = _step == 1 ? state.otpPreviewFor(_email.text) : null;
     return DetailScaffold(
       title: 'Recuperar contraseña',
       subtitle: 'Paso ${_step + 1} de 2',
       children: _step == 0
           ? [
               const AppBanner(
-                text: 'Escribe el correo de tu cuenta. Te enviaremos un código de 6 dígitos para crear una contraseña nueva.',
+                text: 'Escribe el correo de tu cuenta. Te enviaremos un código de 8 dígitos para crear una contraseña nueva.',
                 icon: Icons.mark_email_unread_outlined,
               ),
               AppField(
@@ -99,26 +95,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ]
           : [
               const AppBanner(
-                text: 'Si el correo está registrado, te enviamos un código. El código vence en 10 minutos.',
+                text: 'Si el correo está registrado, te enviamos un código de 8 dígitos. Revisa también tu carpeta de spam.',
                 icon: Icons.mark_email_read_outlined,
               ),
-              if (preview != null)
-                AppCard(
-                  color: C.warnSoft,
-                  borderColor: C.warn,
-                  child: Column(
-                    children: [
-                      const Text('Código de prueba (simulado)', style: TextStyle(fontSize: 11.5, color: C.inkSoft)),
-                      const SizedBox(height: 4),
-                      Text(preview,
-                          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 6, color: C.ink)),
-                      const SizedBox(height: 4),
-                      const Text('En la versión real este código llega por correo.',
-                          style: TextStyle(fontSize: 11, color: C.muted)),
-                    ],
-                  ),
-                ),
-              AppField(label: 'Código de 6 dígitos', controller: _code, hint: '123456', keyboardType: TextInputType.number),
+              AppField(label: 'Código de 8 dígitos', controller: _code, hint: '12345678', keyboardType: TextInputType.number),
               AppField(label: 'Nueva contraseña', controller: _pass, hint: 'Mínimo 8 caracteres', obscure: true),
               const Text(Validators.passwordRule, style: TextStyle(fontSize: 11, color: C.muted)),
               AppField(label: 'Confirmar contraseña', controller: _pass2, obscure: true),

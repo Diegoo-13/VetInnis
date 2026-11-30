@@ -15,13 +15,11 @@ class ForcePasswordScreen extends StatefulWidget {
 
 class _ForcePasswordScreenState extends State<ForcePasswordScreen> {
   bool _busy = false;
-  final TextEditingController _current = TextEditingController();
   final TextEditingController _next = TextEditingController();
   final TextEditingController _confirm = TextEditingController();
 
   @override
   void dispose() {
-    _current.dispose();
     _next.dispose();
     _confirm.dispose();
     super.dispose();
@@ -31,9 +29,8 @@ class _ForcePasswordScreenState extends State<ForcePasswordScreen> {
     if (_busy) return;
     final state = AppScope.of(context, listen: false);
     setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 600));
+    final String? err = await state.setFirstPassword(next: _next.text, confirm: _confirm.text);
     if (!mounted) return;
-    final String? err = state.changePassword(current: _current.text, next: _next.text, confirm: _confirm.text);
     if (err != null) {
       setState(() => _busy = false);
       toast(context, err);
@@ -50,10 +47,9 @@ class _ForcePasswordScreenState extends State<ForcePasswordScreen> {
       showBack: false,
       children: [
         const AppBanner(
-          text: 'El Administrador te dio una contraseña provisional. Cámbiala por una propia para continuar.',
+          text: 'Entraste con la contraseña provisional que te dio el Administrador. Crea una propia para continuar.',
           icon: Icons.lock_reset,
         ),
-        AppField(label: 'Contraseña provisional', controller: _current, obscure: true),
         AppField(label: 'Nueva contraseña', controller: _next, hint: 'Mínimo 8 caracteres', obscure: true),
         const Text(Validators.passwordRule, style: TextStyle(fontSize: 11, color: Color(0xFF6B7690))),
         AppField(label: 'Confirmar nueva contraseña', controller: _confirm, obscure: true),

@@ -3,10 +3,9 @@ description: "VetInnis - app móvil multirol de la Clínica Veterinaria Innis: c
 publish_to: 'none'
 version: 1.0.0+1
 
-# Rango amplio a propósito: así `flutter pub get` no falla (exit code 65)
-# aunque tengas un SDK de Dart/Flutter más antiguo o más nuevo.
+# supabase_flutter 2.x y flutter_local_notifications 18 piden Dart 3.3 o más nuevo.
 environment:
-  sdk: '>=2.19.0 <4.0.0'
+  sdk: '>=3.3.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -14,6 +13,7 @@ dependencies:
   flutter_localizations:   # calendario y textos en español
     sdk: flutter
   cupertino_icons: ^1.0.2
+  supabase_flutter: ^2.8.0  # Supabase: Auth (correo + Google), PostgreSQL y Storage
   url_launcher: ^6.3.0     # llamadas, WhatsApp, correo y mapas
   image_picker: ^1.1.0     # foto de perfil y foto de la mascota
   permission_handler: ^11.3.1  # pide el permiso de CÁMARA antes de abrir image_picker
@@ -28,8 +28,8 @@ flutter:
   uses-material-design: true
   # El logo ya no es una imagen: se dibuja con CustomPainter
   # (lib/widgets/innis_logo.dart).
-  # Fotos predeterminadas de los médicos (recortadas en cuadrado desde sus
-  # banners oficiales): la app las trae cargadas de fábrica, sin depender de
-  # internet. El Admin puede cambiarlas por otra foto desde Personal.
+  # Fotos predeterminadas de los médicos (las originales, sin retoques): la app
+  # las trae cargadas de fábrica, sin depender de internet. El Admin puede
+  # cambiarlas por otra foto desde Personal.
   assets:
     - assets/doctors/

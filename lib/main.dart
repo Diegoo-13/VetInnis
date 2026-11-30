@@ -8,10 +8,12 @@ import 'models/models.dart';
 import 'screens/force_password_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/role_shell.dart';
+import 'screens/splash_screen.dart';
 import 'services/camera_permission.dart';
 import 'services/location_service.dart';
 import 'services/notification_service.dart';
 import 'theme.dart';
+import 'widgets/common.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,24 +31,45 @@ class VetInnisApp extends StatefulWidget {
   State<VetInnisApp> createState() => _VetInnisAppState();
 }
 
-class _VetInnisAppState extends State<VetInnisApp> {
+class _VetInnisAppState extends State<VetInnisApp> with WidgetsBindingObserver {
   late final AppState _state = AppState(
     locationService: _hasGps ? const GeolocatorLocationService() : const MockLocationService(),
     notificationService:
         LocalNotificationService.supported ? LocalNotificationService() : const SilentNotificationService(),
   );
 
+  bool _splashDone = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Al abrir la app: prepara las notificaciones y pide los permisos de
     // notificaciones, cámara y ubicación (Android 13+ / iOS).
     _state.notifications.init();
     WidgetsBinding.instance.addPostFrameCallback((_) => requestStartupPermissions());
+    // Inicia Supabase y valida la sesión guardada (la pantalla de carga muestra el avance).
+    _state.bootstrap();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
+    // Al volver a la app: guarda lo pendiente al salir y recarga al regresar.
+    if (lifecycle == AppLifecycleState.resumed) {
+      _state.refreshNow();
+    } else if (lifecycle == AppLifecycleState.paused) {
+      _state.remote.flush();
+    }
+  }
+
+  void _retryBoot() {
+    setState(() => _splashDone = false);
+    _state.bootstrap();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _state.dispose();
     super.dispose();
   }
@@ -78,18 +101,44 @@ class _VetInnisAppState extends State<VetInnisApp> {
             ),
           );
         },
-        home: const _Root(),
+        home: _Root(splashDone: _splashDone, onSplashDone: () => setState(() => _splashDone = true), onRetry: _retryBoot),
       ),
     );
   }
 }
 
-class _Root extends StatelessWidget {
-  const _Root();
+class _Root extends StatefulWidget {
+  const _Root({required this.splashDone, required this.onSplashDone, required this.onRetry});
 
+  final bool splashDone;
+  final VoidCallback onSplashDone;
+  final VoidCallback onRetry;
+
+  @override
+  State<_Root> createState() => _RootState();
+}
+
+class _RootState extends State<_Root> {
   @override
   Widget build(BuildContext context) {
     final AppState state = AppScope.of(context);
+
+    // Pantalla de carga 0 % -> 100 % mientras Supabase inicia y se valida la sesión.
+    if (state.bootError != null) {
+      return SplashScreen(progress: state.bootProgress, error: state.bootError, onRetry: widget.onRetry);
+    }
+    if (!state.booted || !widget.splashDone) {
+      return SplashScreen(progress: state.bootProgress, onFinished: widget.onSplashDone);
+    }
+
+    // Mensajes pendientes (p. ej. errores al guardar): se muestran una sola vez.
+    final String? msg = state.takeMessage();
+    if (msg != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) toast(context, msg);
+      });
+    }
+
     final Role? role = state.role;
     if (role == null) return const LoginScreen();
     // Cuenta creada por el Administrador: debe cambiar la contraseña provisional.
