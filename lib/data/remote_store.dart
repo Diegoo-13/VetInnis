@@ -132,7 +132,7 @@ class RemoteStore {
       final bool ok = await _sb.auth.signInWithOAuth(
         supa.OAuthProvider.google,
         redirectTo: kIsWeb
-            ? 'https://diegooo-13.github.io/VetInnis_Web/'
+            ? 'https://diegoo-13.github.io/VetInnis_Web/'
             : kAuthRedirectUrl,
       );
       return ok ? null : 'No se pudo abrir el inicio de sesión con Google';
