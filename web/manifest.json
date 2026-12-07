@@ -1,7 +1,9 @@
 {
+    "id": "/VetInnis_Web/",
     "name": "VetInnis",
     "short_name": "VetInnis",
-    "start_url": ".",
+    "start_url": "/VetInnis_Web/",
+    "scope": "/VetInnis_Web/",
     "display": "standalone",
     "background_color": "#FFFFFF",
     "theme_color": "#1F5FD9",

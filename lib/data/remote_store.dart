@@ -324,7 +324,7 @@ class RemoteStore {
         jobs.addAll(<Future<void>>[
           load('consultorios', _fetch('consultorios')),
           load('servicios', _fetch('servicios', order: 'orden')),
-          load('medicos', _fetch('medicos', order: 'orden')),
+          load('medicos', _fetch('medicos', order: 'orden', eqColumn: 'activo', eqValue: true)), // <--- Cambio 
           load('horarios', _fetch('medico_horarios', order: 'medico_id')),
           load('guardias', _fetch('medico_guardias', order: 'dia')),
           load('cirugias', _fetch('cirugias')),
@@ -933,7 +933,7 @@ class RemoteStore {
           'comida_fin': s.hasBreak ? s.breakEnd : null,
         };
       });
-    }
+    };
     return out;
   }
 
@@ -1100,7 +1100,7 @@ class RemoteStore {
       _Table('choferes', <String>['id'], _rowsChoferes, insert: false, update: !client, delete: false),
       _Table('servicios', <String>['id'], _rowsServicios, insert: admin, update: admin, delete: admin),
       _Table('medicos', <String>['id'], _rowsMedicos,
-          insert: admin, update: admin || _role == Role.recepcion, delete: admin),
+          insert: admin, update: admin || _role == Role.recepcion, delete: false),
       _Table('medico_horarios', <String>['medico_id', 'dia'], _rowsHorarios,
           insert: admin, update: admin, delete: admin),
       _Table('medico_guardias', <String>['dia'], _rowsGuardias, insert: admin, update: admin, delete: admin),
@@ -1222,7 +1222,9 @@ class RemoteStore {
       final Map<String, String> prev = _last.putIfAbsent(t.name, () => <String, String>{});
       final List<String> gone = prev.keys.where((String k) => !cur.containsKey(k)).toList();
       for (final String k in gone) {
-        if (t.delete) {
+        if (t.name == 'medicos' && _role == Role.admin) {
+          await _sb.from('medicos').update(<String, dynamic>{'activo': false}).eq('id', k);
+        } else if (t.delete) {
           dynamic q = _sb.from(t.name).delete();
           final List<String> parts = k.split('|');
           for (int i = 0; i < t.keys.length; i++) {
