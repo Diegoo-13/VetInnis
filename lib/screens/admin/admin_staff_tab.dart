@@ -59,6 +59,30 @@ class AdminStaffTab extends StatelessWidget {
     );
   }
 
+  Future<void> _confirmDeleteDoctor(BuildContext context, AppState state, Doctor d) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('¿Eliminar médico?'),
+        content: Text(
+          'Se dará de baja definitivamente a ${d.name}. Su historial de citas pasadas se conservará, '
+          'pero ya no aparecerá en la lista.\n\nSi solo quieres suspenderlo temporalmente, usa "Desactivar".',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: C.bad),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sí, eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && context.mounted) {
+      await _run(context, () => state.deleteDoctor(d.id), 'Médico eliminado');
+    }
+  }
+
   Widget _doctorRow(BuildContext context, AppState state, Doctor d) {
     final bool inSurgery = d.status == DoctorStatus.enCirugia;
     final DateTime now = DateTime.now();
@@ -69,31 +93,44 @@ class AdminStaffTab extends StatelessWidget {
           'Hoy: ${today == null ? 'descansa' : today.label}'
           '${today != null && today.hasBreak ? ' · comida ${today.breakLabel}' : ''}\n'
           'Descansa: ${d.restDaysLabel}${d.guardia ? ' · Guardia: ${d.guardsLabel}' : ''}',
-      badge: d.hasGuardOn(now) ? const Pill('Guardia hoy', kind: PillKind.bad) : null,
-      // Wrap: en pantallas chicas los botones bajan de renglón (sin overflow).
+      badge: !d.active
+          ? const Pill('Desactivado', kind: PillKind.neutral)
+          : (d.hasGuardOn(now) ? const Pill('Guardia hoy', kind: PillKind.bad) : null),
       footer: Wrap(
         spacing: 10,
         runSpacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Pill(state.doctorStatusLabel(d), kind: _kindOf(state.doctorStatus(d))),
+          if (d.active) ...[
+            Pill(state.doctorStatusLabel(d), kind: _kindOf(state.doctorStatus(d))),
+            _quickAction(
+              inSurgery ? 'Marcar disponible' : 'Marcar en cirugía',
+              () => _run(
+                context,
+                () => state.setDoctorStatus(d.id, inSurgery ? DoctorStatus.disponible : DoctorStatus.enCirugia),
+                inSurgery ? '${d.name}: Disponible' : '${d.name}: En cirugía',
+              ),
+            ),
+            _quickAction(
+              'Horario semanal',
+              () => _showWeek(context, d),
+              icon: Icons.calendar_view_week_outlined,
+            ),
+          ],
           _quickAction(
-            inSurgery ? 'Marcar disponible' : 'Marcar en cirugía',
+            d.active ? 'Desactivar' : 'Activar',
             () => _run(
               context,
-              () => state.setDoctorStatus(d.id, inSurgery ? DoctorStatus.disponible : DoctorStatus.enCirugia),
-              inSurgery ? '${d.name}: Disponible' : '${d.name}: En cirugía',
+              () => state.setDoctorActive(d.id, !d.active),
+              d.active ? '${d.name}: desactivado' : '${d.name}: activado',
             ),
-          ),
-          _quickAction(
-            'Horario semanal',
-            () => _showWeek(context, d),
-            icon: Icons.calendar_view_week_outlined,
+            icon: d.active ? Icons.block : Icons.check_circle_outline,
+            color: d.active ? C.warn : C.good,
           ),
         ],
       ),
       onEdit: () => showAppSheet<void>(context, DoctorSheet(doctor: d)),
-      onDelete: () => _run(context, () => state.deleteDoctor(d.id), 'Médico eliminado'),
+      onDelete: () => _confirmDeleteDoctor(context, state, d),
     );
   }
 

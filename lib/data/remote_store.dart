@@ -324,7 +324,7 @@ class RemoteStore {
         jobs.addAll(<Future<void>>[
           load('consultorios', _fetch('consultorios')),
           load('servicios', _fetch('servicios', order: 'orden')),
-          load('medicos', _fetch('medicos', order: 'orden', eqColumn: 'activo', eqValue: true)), // <--- Cambio 
+          load('medicos', _fetch('medicos', order: 'orden')), //<--- Cambio
           load('horarios', _fetch('medico_horarios', order: 'medico_id')),
           load('guardias', _fetch('medico_guardias', order: 'dia')),
           load('cirugias', _fetch('cirugias')),
@@ -514,6 +514,7 @@ class RemoteStore {
         bio: _str(r['biografia']),
         photoAsset: r['foto_asset'] as String?,
         status: r['estado'] == 'en_cirugia' ? DoctorStatus.enCirugia : DoctorStatus.disponible,
+        active: r['activo'] != false,
       );
       doctorById[doc.id] = doc;
       repo.doctors.add(doc);
@@ -916,7 +917,7 @@ class RemoteStore {
             'foto_url': _photoPath(kBucketMedicos, d.id),
             'foto_asset': d.photoAsset,
             'estado': d.status == DoctorStatus.enCirugia ? 'en_cirugia' : 'disponible',
-            'activo': true,
+            'activo': d.active,
           },
       };
 

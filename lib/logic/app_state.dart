@@ -478,12 +478,11 @@ class AppState extends ChangeNotifier {
 
   /// Médicos con turno ese día (para el selector de Recepción).
   List<Doctor> doctorsWorkingOn(DateTime day) =>
-      repo.doctors.where((Doctor d) => d.worksOn(day)).toList();
+    repo.doctors.where((Doctor d) => d.active && d.worksOn(day)).toList();
 
-  /// Médico de guardia nocturna de ese día (o null).
   Doctor? guardDoctorOn(DateTime day) {
     for (final Doctor d in repo.doctors) {
-      if (d.hasGuardOn(day)) return d;
+      if (d.active && d.hasGuardOn(day)) return d;
     }
     return null;
   }
@@ -927,20 +926,21 @@ class AppState extends ChangeNotifier {
     final DateTime start = atMinutes(date, minutes);
     if (!start.isAfter(DateTime.now())) return SlotState.past;
     const int step = 5;
+    final List<Doctor> activeDoctors = repo.doctors.where((Doctor d) => d.active).toList();
     for (int off = 0; off < totalMinutes; off += step) {
       final int m = minutes + off;
       int onDuty = 0;
       int resting = 0;
       int surgery = 0;
-      for (final Doctor d in repo.doctors) {
+      for (final Doctor d in activeDoctors) {
         final SlotState st = scheduleState(d, date, m, step);
         if (st == SlotState.ok) onDuty++;
         if (st == SlotState.rest) resting++;
         if (st == SlotState.surgery || st == SlotState.lunch || st == SlotState.blocked) surgery++;
       }
       if (onDuty == 0) {
-        if (resting == repo.doctors.length) return SlotState.rest;
-        if (surgery > 0 && resting + surgery == repo.doctors.length) return SlotState.surgery;
+        if (resting == activeDoctors.length) return SlotState.rest;
+        if (surgery > 0 && resting + surgery == activeDoctors.length) return SlotState.surgery;
         return SlotState.outOfHours;
       }
       final int capacity = min(onDuty, kRooms.length);
@@ -1080,7 +1080,7 @@ class AppState extends ChangeNotifier {
     if (err != null) return BookingResult(error: err);
     final DateTime start = atMinutes(date, minutes);
     final Doctor? preferred = doctorById(preferredDoctorId);
-    if (preferredDoctorId != null && preferred == null) {
+    if (preferredDoctorId != null && (preferred == null || !preferred.active)) {
       return BookingResult(error: 'Ese médico ya no está disponible. Elige otro.');
     }
     if (preferred != null) {
@@ -1521,8 +1521,8 @@ class AppState extends ChangeNotifier {
   /// [_doctorProblem] revisa TODA la duración del servicio: descanso, fuera de
   /// turno, cirugía registrada o marcada a mano (hoy) y empalmes con otras citas.
   List<Doctor> availableDoctorsFor(Appointment a, AppointmentDetail det) {
-    return repo.doctors.where((Doctor d) => _doctorProblem(d, a, det) == null).toList();
-  }
+  return repo.doctors.where((Doctor d) => d.active && _doctorProblem(d, a, det) == null).toList();
+}
 
   String? _roomProblem(String room, Appointment a, AppointmentDetail det) {
     final DateTime s = a.detailStart(det);
@@ -2327,9 +2327,30 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  String? setDoctorActive(String id, bool active) {
+    if (!isAdminLevel) return 'Solo la administración puede modificar médicos';
+    final Doctor? d = doctorById(id);
+    if (d == null) return 'Médico no encontrado';
+    if (!active) {
+      final int activeCount = repo.doctors.where((Doctor x) => x.active).length;
+      if (activeCount <= 1) return 'Debe quedar al menos un médico activo';
+      final DateTime now = DateTime.now();
+      final bool busy = repo.appointments.any((Appointment a) =>
+          a.isActive && a.end.isAfter(now) && a.details.any((AppointmentDetail det) => det.doctorId == id));
+      if (busy) return 'Tiene citas pendientes: reasígnalas desde Recepción antes de desactivarlo';
+    }
+    d.active = active;
+    if (!active) d.status = DoctorStatus.disponible;
+    notifyListeners();
+    return null;
+  }
+
   String? deleteDoctor(String id) {
     if (!isAdminLevel) return 'Solo la administración puede eliminar médicos';
-    if (repo.doctors.length <= 1) return 'Debe existir al menos un médico';
+    final Doctor? target = doctorById(id);
+    if (target == null) return 'Médico no encontrado';
+    final int activeCount = repo.doctors.where((Doctor x) => x.active && x.id != id).length;
+    if (activeCount < 1) return 'Debe existir al menos un médico activo';
     final DateTime now = DateTime.now();
     final bool busy = repo.appointments.any((Appointment a) =>
         a.isActive && a.end.isAfter(now) && a.details.any((AppointmentDetail d) => d.doctorId == id));

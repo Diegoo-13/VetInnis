@@ -360,6 +360,7 @@ class Doctor {
     this.photoBytes,
     this.photoAsset,
     this.status = DoctorStatus.disponible,
+    this.active = true,
   })  : schedule = schedule ?? <int, Shift>{},
         guards = guards ?? <int, int>{};
 
@@ -393,10 +394,11 @@ class Doctor {
   /// Guardia nocturna por día: weekday -> minuto de inicio (ej. 1380 = 11:00 pm).
   /// Termina a las 8:00 am del día siguiente. Solo urgencias, no citas normales.
   final Map<int, int> guards;
-
+  
   /// Disponibilidad marcada a mano (disponible / en cirugía). El estado real del
   /// momento lo calcula AppState.doctorStatus (cirugías, comida, descanso y horario).
   DoctorStatus status;
+  bool active;
 
   Shift? shiftOn(DateTime day) => schedule[day.weekday];
   bool worksOn(DateTime day) => schedule.containsKey(day.weekday);
